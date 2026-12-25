@@ -1,0 +1,56 @@
+package ru.autowarden;
+
+import com.google.gson.Gson;
+import com.google.gson.GsonBuilder;
+import net.fabricmc.loader.api.FabricLoader;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+
+/** config/autowarden.json. Форматы команд и регулярки правятся прямо в файле. */
+public class Config {
+    public String storageAnarchy = "";
+    public String lootAnarchy = "";
+    public int chestLimit = 3;
+    public String wardenHome = "warden";
+    public String invisSign = "инвиз";
+    public String lootSign = "лут";
+
+    public String storageHome = "";                 // пусто = сундуки склада рядом с точкой входа
+    public String anarchyCommand = "an%s";          // без "/"; для "/an 210" поставь "an %s"
+    public String homeCommand = "home %s";
+    public String combatRegex = "(?i)(pvp|пвп|в бою|режим боя)";
+    public String ignoreRegex = "(?i)ключ\\s+испытани";
+    public int pvpSeconds = 30;
+    public int scanChunks = 4;
+
+    private static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
+
+    private static Path file() {
+        return FabricLoader.getInstance().getConfigDir().resolve("autowarden.json");
+    }
+
+    public static Config load() {
+        try {
+            if (Files.exists(file())) {
+                Config c = GSON.fromJson(Files.readString(file()), Config.class);
+                if (c != null) return c;
+            }
+        } catch (IOException | RuntimeException e) {
+            System.err.println("[AutoWarden] конфиг не прочитан: " + e);
+            return new Config();
+        }
+        Config c = new Config();
+        c.save();
+        return c;
+    }
+
+    public void save() {
+        try {
+            Files.writeString(file(), GSON.toJson(this));
+        } catch (IOException e) {
+            System.err.println("[AutoWarden] конфиг не сохранён: " + e);
+        }
+    }
+}
