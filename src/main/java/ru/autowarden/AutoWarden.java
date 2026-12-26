@@ -13,7 +13,7 @@ public class AutoWarden implements ClientModInitializer {
     @Override
     public void onInitializeClient() {
         Config config = Config.load();
-        Bot bot = new Bot(config, new BaritoneAdapter());
+        Bot bot = new Bot(config);
         KeyMapping menu = KeyMappingHelper.registerKeyMapping(new KeyMapping(
                 "key.autowarden.menu", InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_RIGHT_SHIFT,
                 KeyMapping.Category.register(Identifier.fromNamespaceAndPath("autowarden", "main"))));

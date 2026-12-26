@@ -8,7 +8,7 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 
-/** config/autowarden.json. Форматы команд и регулярки правятся прямо в файле. */
+/** config/autowarden-v2.json. Форматы команд и регулярки правятся прямо в файле. */
 public class Config {
     public String storageAnarchy = "";
     public String lootAnarchy = "";
@@ -20,7 +20,7 @@ public class Config {
     public String storageHome = "";                 // пусто = сундуки склада рядом с точкой входа
     public String anarchyCommand = "an%s";          // без "/"; для "/an 210" поставь "an %s"
     public String homeCommand = "home %s";
-    public String combatRegex = "(?i)(pvp|пвп|в бою|режим боя)";
+    public String combatRegex = "(?i)(вы в режиме боя|вы вступили в (pvp|пвп)|режим (pvp|пвп))";
     public String ignoreRegex = "(?i)ключ\\s+испытани";
     public int pvpSeconds = 30;
     public int scanChunks = 4;
@@ -28,7 +28,7 @@ public class Config {
     private static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
 
     private static Path file() {
-        return FabricLoader.getInstance().getConfigDir().resolve("autowarden.json");
+        return FabricLoader.getInstance().getConfigDir().resolve("autowarden-v2.json");
     }
 
     public static Config load() {

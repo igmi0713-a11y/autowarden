@@ -1,21 +1,18 @@
-AutoWarden 1.0.0 для Minecraft 26.2 (Fabric, Java 25). Код ещё не компилировался.
+AutoWarden 2.0.0, Minecraft 26.2, Fabric, Java 25. Baritone не нужен.
 
-СБОРКА (без установки чего-либо)
-1. Создай репозиторий на GitHub, загрузи в него всё из этой папки, ВКЛЮЧАЯ .github
-   (если веб-загрузка пропустит .github: Add file -> Create new file ->
-   .github/workflows/build.yml и вставь содержимое).
-2. Вкладка Actions -> build -> Run workflow.
-3. Скачай артефакт mods.
-Локально: положи baritone-api-fabric-1.19.0.jar в libs/ и запусти `gradle build` (JDK 25, Gradle 9.9.4).
+СБОРКА: залить всё (включая .github) в репозиторий GitHub -> Actions -> build -> Run workflow -> артефакт mods.
+Или локально: JDK 25 + Gradle 9.9.4, команда `gradle build`, результат в build/libs.
+В mods: autowarden-2.0.0.jar и Fabric API 26.2. Удалить старый autowarden и baritone.
 
-В папку mods: autowarden-1.0.0.jar, baritone-api-fabric-1.19.0.jar, Fabric API для 26.2.
-Старый Baritone 1.13.1 (для 1.21.4) убрать.
+В ИГРЕ: F3+P (не ставить паузу при сворачивании); клавиши бега и использования в режиме
+"удерживать", не "переключать". Right Shift во время работы ставит бота на паузу, там же "Стоп".
 
-ПРОВЕРИТЬ ПОД СВОЙ СЕРВЕР (config/autowarden.json)
-anarchyCommand, homeCommand, combatRegex, ignoreRegex, pvpSeconds, storageHome.
-Формат таймера голограммы: "1:23", "45 сек", "1 мин 5 сек" (ChestTimers.java).
+КАК ИДЁТ БОТ: каждый тик зажимает обычные клавиши (вперёд, прыжок) и поворачивает камеру;
+пакеты движения отправляет сама игра.
 
-СВОЙ ФОРК BARITONE
-Нужен порт на 26.2 с тем же пакетом baritone.api. Всё обращение идёт через BaritoneAdapter.java:
-BaritoneAPI, IBaritoneProvider.getPrimaryBaritone, ICustomGoalProcess, IPathingBehavior,
-GoalNear, GoalRunAway, настройки allowBreak/Place/Parkour/Vines/Sprint.
+ЕСЛИ НЕ КОМПИЛИРУЕТСЯ: названия не проверены для SignBlockEntity.getFrontText/getBackText,
+SignText.getMessages, Display.TextDisplay.textRenderState, Level.hasChunkAt,
+LocalPlayer.isInWater/isUsingItem, Inventory.getFreeSlot, KeyMappingHelper, GuiGraphicsExtractor.
+
+НАСТРОЙКИ: config/autowarden-v2.json.
+ТЕСТЫ: javac -d out src/main/java/ru/autowarden/{Astar,TimerText}.java test/Test.java && java -cp out ru.autowarden.Test
