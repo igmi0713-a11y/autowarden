@@ -120,16 +120,14 @@ final class Navigator implements Astar.Terrain {
         });
     }
 
-    /** Отойти на 30 блоков, лучше под крышу. */
-    Status flee(BlockPos from) {
-        return follow("flee" + from.asLong(), new Astar.Goal() {
+    /** Отбежать от точки на заданное расстояние. */
+    Status flee(BlockPos from, int distance) {
+        return follow("flee" + distance + ":" + from.asLong(), new Astar.Goal() {
             public boolean reached(Astar.Pos p) {
-                if (Math.sqrt(bp(p).distSqr(from)) < 30) return false;
-                for (int i = 2; i <= 6; i++) if (height(bp(p).above(i)) > 0) return true;
-                return false;
+                return Math.sqrt(bp(p).distSqr(from)) >= distance;
             }
             public double estimate(Astar.Pos p) {
-                return Math.max(0, 30 - Math.sqrt(bp(p).distSqr(from)));
+                return Math.max(0, distance - Math.sqrt(bp(p).distSqr(from)));
             }
         });
     }
@@ -143,7 +141,7 @@ final class Navigator implements Astar.Terrain {
     }
 
     private void repath() {
-        Astar.Result r = Astar.find(this, here(), goal, 8000);
+        Astar.Result r = Astar.find(this, here(), goal, 15000);
         path = r.path();
         complete = r.complete();
         index = path.size() > 1 ? 1 : 0;
@@ -222,7 +220,7 @@ final class Navigator implements Astar.Terrain {
     Status toward(BlockPos point) {
         Astar.Goal g = new Astar.Goal() {
             public boolean reached(Astar.Pos p) {
-                return Math.hypot(p.x() - point.getX(), p.z() - point.getZ()) < 4;
+                return Math.hypot(p.x() - point.getX(), p.z() - point.getZ()) < 7;
             }
             public double estimate(Astar.Pos p) {
                 return Math.hypot(p.x() - point.getX(), p.z() - point.getZ());

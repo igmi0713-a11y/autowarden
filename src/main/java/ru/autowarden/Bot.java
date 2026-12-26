@@ -30,7 +30,7 @@ import java.util.regex.Pattern;
 
 /** Стейт-машина. 20 тиков = 1 секунда. */
 public class Bot {
-    enum State { IDLE, TO_STORAGE, TAKE_INVIS, DEPOSIT, TO_LOOT, DRINK, HOME, SEARCH, GOTO_CHEST, LOOT, RETREAT, DEAD }
+    enum State { IDLE, TO_STORAGE, TAKE_INVIS, DEPOSIT, TO_LOOT, DRINK, HOME, CLEANUP, SEARCH, GOTO_CHEST, LOOT, RETREAT, DEAD }
 
     private final Config config;
     private final Navigator nav = new Navigator();
@@ -41,12 +41,14 @@ public class Bot {
     private final Routes routes = new Routes(net.fabricmc.loader.api.FabricLoader.getInstance()
             .getConfigDir().resolve("autowarden-routes.txt"));
     private boolean learning;
+    private final Explorer explorer = new Explorer();
+    private BlockPos danger;                     // где видели вардена
     private State state = State.IDLE;
     private int ticks, step, clicks, looted, pvpTicks, tries, arrivedAt;
     private boolean firstTravel;
     private BlockPos target, anchor, base, saved;   // saved: один сундук с таймером
     private String lastCommand;
-    private int lastUse, patrol;
+    private int lastUse;
     private ClientLevel levelBefore;
     private Vec3 posBefore;
     private Minecraft mc;
@@ -107,6 +109,8 @@ public class Bot {
         pvpTicks = 0;
         base = null;
         saved = null;
+        danger = null;
+        explorer.reset();
         firstTravel = true;
         say("запущен");
         set(State.TO_STORAGE);
@@ -159,6 +163,9 @@ public class Bot {
             set(State.DEAD);
         }
 
+        if (state == State.SEARCH) explorer.mark(player.getBlockX(), player.getBlockZ());
+        if (avoidWarden()) return;
+
         if ((state == State.SEARCH || (state == State.GOTO_CHEST && !target.equals(saved))) && savedReady()) {
             say("таймер подходит, бегу к запомненному");
             target = saved;
@@ -170,7 +177,10 @@ public class Bot {
                 if (ticks == 20 || (ticks > 20 && ticks % 60 == 0 && player.isDeadOrDying())) player.respawn();
                 if (ticks > 80 && !player.isDeadOrDying()) {
                     pvpTicks = 0;
-                    set(State.TO_LOOT);          // нет зелья: DRINK отправит на склад
+                    firstTravel = true;          // если уже на складе, смены мира не будет
+                    danger = null;
+                    base = null;
+                    set(State.TO_STORAGE);
                 } else if (ticks > 400) stop("не получилось возродиться");
             }
             case TO_STORAGE -> anarchy(config.storageAnarchy,
@@ -179,7 +189,8 @@ public class Bot {
             case TAKE_INVIS -> takeInvis();
             case DEPOSIT -> deposit();
             case DRINK -> drink();
-            case HOME -> home(config.wardenHome, State.SEARCH);
+            case HOME -> home(config.wardenHome, State.CLEANUP);
+            case CLEANUP -> cleanup();
             case SEARCH -> search();
             case GOTO_CHEST -> gotoChest();
             case LOOT -> loot();
@@ -246,7 +257,7 @@ public class Bot {
         if (arrivedAt < 0 && arrived()) arrivedAt = ticks;
         if (arrivedAt < 0 && ticks == 120) mc.player.connection.sendCommand(lastCommand);
         if ((arrivedAt >= 0 && ticks - arrivedAt > 20) || ticks > 240) {
-            if (next == State.SEARCH) base = null;       // новая точка обхода после /home
+            if (next == State.CLEANUP) base = null;       // новая точка обхода после /home
             set(next);
         }
     }
@@ -397,8 +408,8 @@ public class Bot {
             set(State.TO_STORAGE);
             return;
         }
-        if (slot > 8) {
-            if (ticks % 20 == 0) click(player.inventoryMenu, slot, 8, ContainerInput.SWAP);
+        if (slot != 8) {                              // зелье всегда пьём из 9-го слота
+            if (ticks % 10 == 3) click(player.inventoryMenu, menuSlot(slot), 8, ContainerInput.SWAP);
             return;
         }
         if (mc.gui.screen() != null) return;          // при открытом экране не пьётся
@@ -406,6 +417,31 @@ public class Bot {
         Navigator.hold(mc.options.keyUse, true);
         if (!player.isUsingItem() && ticks % 10 == 0) mc.gameMode.useItem(player, InteractionHand.MAIN_HAND);
         if (ticks > 200) stop("не получилось выпить зелье");
+    }
+
+    /** Номер слота инвентаря -> номер слота в меню инвентаря. */
+    private static int menuSlot(int slot) {
+        return slot < 9 ? 36 + slot : slot;
+    }
+
+    /** После телепорта: выбросить пустую бутылочку и взять 1-й слот. */
+    private void cleanup() {
+        LocalPlayer player = mc.player;
+        if (player.containerMenu != player.inventoryMenu) { player.closeContainer(); return; }
+        if (step == 0) {
+            for (int i = 8; i >= 0; i--) {
+                if (player.getInventory().getItem(i).is(Items.GLASS_BOTTLE)) {
+                    click(player.inventoryMenu, menuSlot(i), 0, ContainerInput.THROW);
+                    break;
+                }
+            }
+            step = 1;
+            ticks = 0;
+            return;
+        }
+        if (ticks < 3) return;
+        player.getInventory().setSelectedSlot(0);
+        set(State.SEARCH);
     }
 
     // ---------- лутание ----------
@@ -434,6 +470,38 @@ public class Bot {
         opensAt.remove(p);
     }
 
+    /** Варден ближе 20 блоков: бросаем всё и отходим на 32. */
+    private boolean avoidWarden() {
+        if (state != State.SEARCH && state != State.GOTO_CHEST && state != State.LOOT && state != State.RETREAT) {
+            danger = null;
+            return false;
+        }
+        BlockPos warden = null;
+        double nearest = Double.MAX_VALUE;
+        for (var e : mc.level.entitiesForRendering()) {
+            if (!e.getType().getDescriptionId().equals("entity.minecraft.warden")) continue;
+            double d = Math.sqrt(e.blockPosition().distSqr(mc.player.blockPosition()));
+            if (d < nearest) { nearest = d; warden = e.blockPosition(); }
+        }
+        if (warden == null || nearest >= (danger == null ? 20 : 32)) {
+            danger = null;
+            return false;
+        }
+        if (danger == null) {
+            say("рядом варден, ухожу");
+            if (mc.player.containerMenu != mc.player.inventoryMenu) mc.player.closeContainer();
+            explorer.giveUp();
+            if (state == State.GOTO_CHEST || state == State.LOOT) {
+                skip(target, 45);
+                set(State.SEARCH);
+            }
+            danger = warden;
+        }
+        if (Math.sqrt(warden.distSqr(danger)) > 6) danger = warden;   // варден сместился
+        if (nav.flee(danger, 32) == Navigator.Status.FAILED) danger = danger.offset(5, 0, 5);
+        return true;
+    }
+
     private boolean savedReady() {
         if (saved == null) return false;
         if (nav.loaded(saved) && !isLootChest(saved)) { saved = null; return false; }
@@ -457,7 +525,7 @@ public class Bot {
         }
         MobEffectInstance invis = mc.player.getEffect(MobEffects.INVISIBILITY);
         if (invis == null && findPotion() >= 0) { set(State.DRINK); return; }
-        if (base == null) { base = mc.player.blockPosition(); patrol = 0; }
+        if (base == null) base = mc.player.blockPosition();
 
         int radius = Math.max(config.scanChunks, 12);
         Set<BlockPos> candidates = new HashSet<>();
@@ -496,20 +564,11 @@ public class Bot {
         }
         if (looted > 0 && saved == null && ticks > 600) { looted = config.chestLimit; return; }
 
-        // целей нет: обходим территорию вокруг /home, чтобы прогрузить новые
-        int r = 24 + 16 * ((patrol / 8) % 3);
-        double angle = patrol % 8 * Math.PI / 4;
-        BlockPos point = base.offset((int) (Math.cos(angle) * r), 0, (int) (Math.sin(angle) * r));
-        var known = routes.waypoints(base.getX(), base.getZ(), 96);
-        if (!known.isEmpty()) {                          // обходим по твоему маршруту
-            Astar.Pos w = known.get(patrol % known.size());
-            point = new BlockPos(w.x(), w.y(), w.z());
-        }
-        Navigator.Status status = nav.toward(point);
-        if (status != Navigator.Status.MOVING) {
-            if (status == Navigator.Status.FAILED) say("обход: " + nav.reason);
-            patrol++;
-        }
+        // целей нет: идём туда, где давно не были
+        Astar.Pos w = explorer.goal(base.getX(), base.getZ(), mc.player.getBlockX(), mc.player.getBlockY(),
+                mc.player.getBlockZ(), routes.waypoints(base.getX(), base.getZ(), 112));
+        if (w == null) return;
+        if (nav.toward(new BlockPos(w.x(), w.y(), w.z())) == Navigator.Status.FAILED) explorer.giveUp();
     }
 
     private void gotoChest() {
@@ -585,7 +644,7 @@ public class Bot {
             step = 1;
         }
         if (pvpTicks == 0) { set(State.TO_STORAGE); return; }
-        Navigator.Status status = nav.flee(anchor);
+        Navigator.Status status = nav.flee(anchor, 20);
         if (status == Navigator.Status.ARRIVED) anchor = mc.player.blockPosition();
         else if (status == Navigator.Status.FAILED) anchor = anchor.offset(7, 0, 7);
     }

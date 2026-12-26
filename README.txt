@@ -1,8 +1,8 @@
-AutoWarden 7.0.0, Minecraft 26.2, Fabric, Java 25. Baritone не нужен.
+AutoWarden 9.0.0, Minecraft 26.2, Fabric, Java 25. Baritone не нужен.
 
 СБОРКА: залить всё (включая .github) в репозиторий GitHub -> Actions -> build -> Run workflow -> артефакт mods.
 Или локально: JDK 25 + Gradle 9.9.4, команда `gradle build`, результат в build/libs.
-В mods: autowarden-7.0.0.jar и Fabric API 26.2. Удалить старый autowarden и baritone.
+В mods: autowarden-9.0.0.jar и Fabric API 26.2. Удалить старый autowarden и baritone.
 
 В ИГРЕ: F3+P (не ставить паузу при сворачивании); клавиши бега и использования в режиме
 "удерживать", не "переключать". Right Shift во время работы ставит бота на паузу, там же "Стоп".
