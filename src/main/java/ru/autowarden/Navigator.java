@@ -28,6 +28,7 @@ final class Navigator implements Astar.Terrain {
     private Astar.Goal goal;
     private Object goalKey;
     private int index, ticks, fails, jumpTicks;
+    final Camera camera = new Camera();
     private Vec3 checkpoint;
 
     // ---------- что видит пафайндер ----------
@@ -104,16 +105,14 @@ final class Navigator implements Astar.Terrain {
         });
     }
 
-    /** Отойти на 30 блоков, лучше под крышу. */
+    /** Отбежать на 20 блоков от точки. */
     Status flee(BlockPos from) {
         return follow("flee" + from.asLong(), new Astar.Goal() {
             public boolean reached(Astar.Pos p) {
-                if (Math.sqrt(bp(p).distSqr(from)) < 30) return false;
-                for (int i = 2; i <= 6; i++) if (height(bp(p).above(i)) > 0) return true;
-                return false;
+                return Math.sqrt(bp(p).distSqr(from)) >= 20;
             }
             public double estimate(Astar.Pos p) {
-                return Math.max(0, 30 - Math.sqrt(bp(p).distSqr(from)));
+                return Math.max(0, 20 - Math.sqrt(bp(p).distSqr(from)));
             }
         });
     }
@@ -131,61 +130,63 @@ final class Navigator implements Astar.Terrain {
         path = r.path();
         complete = r.complete();
         index = path.size() > 1 ? 1 : 0;
-        ticks = 0;
-        checkpoint = mc.player.position();
     }
 
     private Status follow(Object key, Astar.Goal newGoal) {
         LocalPlayer pl = mc.player;
         if (!key.equals(goalKey)) {
-            stop();
-            goalKey = key;
+            goalKey = key;                 // клавиши не отпускаем: бежим без паузы
             goal = newGoal;
+            fails = 0;
+            jumpTicks = 0;
+            ticks = 0;
+            checkpoint = pl.position();
             repath();
         } else if (path == null) {
             repath();
         }
 
+        // подходим к концу неполного пути: строим продолжение заранее
+        if (!complete && path.size() > 4 && index >= path.size() - 2) repath();
         Astar.Pos node = path.get(index);
         double dx = node.x() + 0.5 - pl.getX(), dz = node.z() + 0.5 - pl.getZ();
         double flat = Math.hypot(dx, dz);
         double surface = stand(node);
         double dy = (Double.isNaN(surface) ? node.y() : surface) - pl.getY();
 
-        if (flat < 0.35 && Math.abs(dy) < 0.6) {
+        if (flat < 0.4 && Math.abs(dy) < 0.6) {
             if (index < path.size() - 1) {
                 index++;
-                return Status.MOVING;
+                return Status.MOVING;                 // клавиши остаются зажатыми
             }
-            release();
-            if (complete) return Status.ARRIVED;
+            if (complete) { release(); return Status.ARRIVED; }
             if (path.size() < 2) return fail();
-            path = null;                               // дошли до конца куска, строим дальше
+            path = null;
             return Status.MOVING;
         }
-        if (flat > 3 || dy > 2) { path = null; return Status.MOVING; }   // сбились с пути
+        if (flat > 3 || dy > 2) { path = null; return Status.MOVING; }
 
-        if (flat > 0.15) pl.setYRot((float) Math.toDegrees(Math.atan2(-dx, dz)));
-        pl.setXRot(0);
+        if (flat > 0.15) camera.look((float) Math.toDegrees(Math.atan2(-dx, dz)), 10);
+        float error = camera.error();
         boolean climbing = climbable(here());
-        hold(mc.options.keyUp, flat > 0.2);
+        hold(mc.options.keyUp, flat > 0.2 && error < 50);   // сначала довернуть, потом идти
         hold(mc.options.keyJump, jumpTicks > 0
-                || (dy > 0.6 && (pl.onGround() || climbing))
+                || (dy > 0.6 && error < 30 && (pl.onGround() || climbing))
                 || (pl.isInWater() && dy > -0.5));
         if (jumpTicks > 0) jumpTicks--;
-        boolean straight = index + 1 < path.size()
-                && path.get(index + 1).y() == node.y() && pl.onGround() && Math.abs(dy) < 0.2;
-        pl.setSprinting(straight && flat > 0.6);
+        boolean level = index + 1 >= path.size() || path.get(index + 1).y() == node.y();
+        pl.setSprinting(level && Math.abs(dy) < 0.2 && error < (pl.isSprinting() ? 40 : 15));
 
-        if (++ticks >= 40) {                           // 2 секунды без движения = застряли
+        if (++ticks >= 30) {
             if (pl.position().distanceToSqr(checkpoint) < 0.6) {
                 if (++fails > 3) return fail();
-                jumpTicks = 8;
+                jumpTicks = 6;
                 repath();
             } else {
-                ticks = 0;
-                checkpoint = pl.position();
+                fails = 0;
             }
+            ticks = 0;
+            checkpoint = pl.position();
         }
         return Status.MOVING;
     }
@@ -206,6 +207,7 @@ final class Navigator implements Astar.Terrain {
 
     void stop() {
         release();
+        camera.release();
         path = null;
         goalKey = null;
         fails = 0;

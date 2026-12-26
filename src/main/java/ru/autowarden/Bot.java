@@ -41,13 +41,18 @@ public class Bot {
     private State state = State.IDLE;
     private int ticks, step, clicks, looted, pvpTicks, tries, arrivedAt;
     private boolean firstTravel;
-    private BlockPos target;
+    private BlockPos target, waiting, anchor;
+    private String lastCommand;
     private ClientLevel levelBefore;
     private Vec3 posBefore;
     private Minecraft mc;
 
     Bot(Config config) {
         this.config = config;
+    }
+
+    Camera camera() {
+        return nav.camera;
     }
 
     boolean running() {
@@ -92,7 +97,9 @@ public class Bot {
     }
 
     private void set(State next) {
-        nav.stop();
+        // между поиском, бегом и отходом не тормозим
+        if (next != State.SEARCH && next != State.GOTO_CHEST && next != State.RETREAT) nav.stop();
+        waiting = null;
         state = next;
         ticks = 0;
         step = 0;
@@ -111,6 +118,7 @@ public class Bot {
         if (mc.gui.screen() instanceof ConfigScreen) { releaseAll(); return; }   // меню = пауза
         LocalPlayer player = mc.player;
         ticks++;
+        nav.camera.tick();
         if (pvpTicks > 0) pvpTicks--;
         if (player.hurtTime > 0) pvpTicks = config.pvpSeconds * 20;
 
@@ -149,6 +157,7 @@ public class Bot {
         posBefore = mc.player.position();
         arrivedAt = -1;
         ticks = 0;
+        lastCommand = cmd;
         mc.player.connection.sendCommand(cmd);
     }
 
@@ -161,7 +170,7 @@ public class Bot {
         String cmd = String.format(config.anarchyCommand, name);
         if (step == 0) {
             if (mc.player.containerMenu != mc.player.inventoryMenu) mc.player.closeContainer();
-            if (ticks >= 20) { command(cmd); step = 1; }
+            if (ticks >= 5) { command(cmd); step = 1; }
             return;
         }
         if (step == 1) {
@@ -175,7 +184,7 @@ public class Bot {
             return;
         }
         if (step == 2) {
-            if (ticks < 80) return;               // прогрузка и кулдаун команд
+            if (ticks < 40) return;               // прогрузка и кулдаун команд
             firstTravel = false;
             if (next != null) { set(next); return; }
             command(String.format(config.homeCommand, config.storageHome));
@@ -197,7 +206,8 @@ public class Bot {
 
     private void waitTeleport(State next) {
         if (arrivedAt < 0 && arrived()) arrivedAt = ticks;
-        if ((arrivedAt >= 0 && ticks - arrivedAt > 60) || ticks > 240) set(next);
+        if (arrivedAt < 0 && ticks == 120) mc.player.connection.sendCommand(lastCommand);   // кулдаун: повтор
+        if ((arrivedAt >= 0 && ticks - arrivedAt > 20) || ticks > 240) set(next);
     }
 
     // ---------- контейнеры ----------
@@ -212,10 +222,11 @@ public class Bot {
         if (player.containerMenu != player.inventoryMenu) { nav.stop(); return true; }
         Navigator.Status status = nav.toBlock(pos);
         if (status == Navigator.Status.FAILED) tries++;
-        if (status == Navigator.Status.ARRIVED && ticks % 20 == 0) {
+        if (status == Navigator.Status.ARRIVED) {
             Vec3 d = Vec3.atCenterOf(pos).subtract(player.getEyePosition(1f));
-            player.setYRot((float) Math.toDegrees(Math.atan2(-d.x, d.z)));
-            player.setXRot((float) -Math.toDegrees(Math.atan2(d.y, Math.hypot(d.x, d.z))));
+            nav.camera.look((float) Math.toDegrees(Math.atan2(-d.x, d.z)),
+                    (float) -Math.toDegrees(Math.atan2(d.y, Math.hypot(d.x, d.z))));
+            if (nav.camera.error() > 8 || ticks % 8 != 0) return false;   // сначала смотрим на блок
             var hit = nav.sight(player.getEyePosition(1f), pos);
             if (hit != null) {
                 mc.gameMode.useItemOn(player, InteractionHand.MAIN_HAND, hit);
@@ -233,24 +244,47 @@ public class Bot {
 
     // ---------- склад ----------
 
+    private int countPotions() {
+        int n = 0;
+        for (int i = 0; i < 36; i++) {
+            ItemStack s = mc.player.getInventory().getItem(i);
+            if (isInvis(s)) n += s.getCount();
+        }
+        return n;
+    }
+
     private void takeInvis() {
-        if (findPotion() >= 0) {
-            if (mc.player.containerMenu != mc.player.inventoryMenu) mc.player.closeContainer();
+        boolean isOpen = mc.player.containerMenu != mc.player.inventoryMenu;
+        if (!isOpen && countPotions() == 1) { set(State.DEPOSIT); return; }
+        if (target == null) { target = labelled(config.invisSign); return; }
+        if (ticks > 900 || tries > 2) { stop("не смог взять инвиз"); return; }
+        if (!openAt(target) || ticks % 3 != 0) return;       // ждём подтверждения прошлого клика
+        AbstractContainerMenu menu = mc.player.containerMenu;
+        int chest = menu.slots.size() - 36;
+        int[] view = new int[menu.slots.size()];
+        boolean chestHasItems = false;
+        for (int i = 0; i < view.length; i++) {
+            ItemStack s = menu.slots.get(i).getItem();
+            view[i] = s.isEmpty() ? 0 : isInvis(s) ? s.getCount() : -1;
+            if (i < chest && !s.isEmpty()) chestHasItems = true;
+        }
+        if (!chestHasItems && countPotions() == 0 && menu.getCarried().isEmpty() && ++step < 5) return;  // ещё грузится
+        ItemStack carried = menu.getCarried();
+        Splitter.Click c = Splitter.next(view, chest, isInvis(carried) ? carried.getCount() : 0);
+        if (c.kind() == Splitter.Kind.DONE) {
+            mc.player.closeContainer();
             set(State.DEPOSIT);
             return;
         }
-        if (target == null) { target = labelled(config.invisSign); return; }
-        if (ticks > 900 || tries > 2) { stop("не смог взять инвиз"); return; }
-        if (!openAt(target) || ticks % 20 != 0) return;
-        AbstractContainerMenu menu = mc.player.containerMenu;
-        for (int i = 0; i < menu.slots.size() - 36; i++) {
-            if (isInvis(menu.slots.get(i).getItem())) {
-                if (++clicks > 3) stop("зелье не переносится, инвентарь полон?");
-                else click(menu, i, 0, ContainerInput.QUICK_MOVE);
-                return;                           // проверим на следующем заходе
-            }
+        if (c.kind() == Splitter.Kind.STUCK || ++clicks > 40) {
+            stop("не получилось оставить 1 зелье (пустой сундук, нет места или сервер не даёт делить)");
+            return;
         }
-        stop("в сундуке нет зелья невидимости");
+        switch (c.kind()) {
+            case LEFT -> click(menu, c.slot(), 0, ContainerInput.PICKUP);
+            case RIGHT -> click(menu, c.slot(), 1, ContainerInput.PICKUP);
+            default -> click(menu, c.slot(), 0, ContainerInput.QUICK_MOVE);
+        }
     }
 
     private static boolean isInvis(ItemStack stack) {
@@ -286,7 +320,7 @@ public class Bot {
         }
         if (target == null) { target = labelled(config.lootSign); return; }
         if (ticks > 1200 || tries > 2) { stop("не смог сложить лут"); return; }
-        if (!openAt(target) || ticks % 4 != 0) return;
+        if (!openAt(target) || ticks % 2 != 0) return;
         AbstractContainerMenu menu = player.containerMenu;
         for (int i = menu.slots.size() - 36; i < menu.slots.size(); i++) {
             if (isLoot(menu.slots.get(i).getItem())) {
@@ -311,7 +345,7 @@ public class Bot {
             set(State.HOME);
             return;
         }
-        if (ticks < 10) return;
+        if (ticks < 3) return;
         if (player.containerMenu != player.inventoryMenu) { player.closeContainer(); return; }
         int slot = findPotion();
         if (slot < 0) {
@@ -358,32 +392,46 @@ public class Bot {
 
     private void search() {
         if (mc.player.containerMenu != mc.player.inventoryMenu) mc.player.closeContainer();
-        if (looted >= config.chestLimit) { target = mc.player.blockPosition(); set(State.RETREAT); return; }
+        if (looted >= config.chestLimit) {
+            target = mc.player.blockPosition();
+            set(State.RETREAT);
+            retreat();
+            return;
+        }
         MobEffectInstance invis = mc.player.getEffect(MobEffects.INVISIBILITY);
-        if (invis == null && findPotion() >= 0) { set(State.DRINK); return; }   // эффект кончился
-        if (ticks % 10 != 0) return;
+        if (invis == null && findPotion() >= 0) { set(State.DRINK); return; }
+        if (waiting != null) nav.toBlock(waiting);                 // идём к ближайшему по времени
+        if (ticks % 5 != 0 && ticks != 1) return;
 
-        Set<BlockPos> candidates = new HashSet<>(opensAt.keySet());   // помним и дальние
+        Set<BlockPos> candidates = new HashSet<>(opensAt.keySet());
         for (BlockEntity be : World.blockEntities(mc, config.scanChunks)) candidates.add(be.getBlockPos());
 
-        BlockPos best = null;
+        BlockPos best = null, soonest = null;
         double bestScore = Double.MAX_VALUE;
+        int soonestLeft = Integer.MAX_VALUE;
         for (BlockPos p : candidates) {
             if (skipUntil.getOrDefault(p, 0L) > System.currentTimeMillis()) continue;
-            boolean loaded = mc.level.hasChunkAt(p);
-            if (loaded && !isLootChest(p)) continue;
+            if (mc.level.hasChunkAt(p) && !isLootChest(p)) continue;
             int left = secondsLeft(p);
-            if (left > 60) { opensAt.remove(p); continue; }   // игнор
-            if (left > 10) continue;                          // запомнили, вернёмся
+            if (left > 60) { opensAt.remove(p); continue; }
+            if (left > 10) {
+                if (left < soonestLeft) { soonestLeft = left; soonest = p.immutable(); }
+                continue;
+            }
             double score = Math.sqrt(p.distSqr(mc.player.blockPosition())) + left * 4;
             if (score < bestScore) { bestScore = score; best = p; }
         }
         if (best != null) {
             target = best.immutable();
             set(State.GOTO_CHEST);
-        } else if (looted > 0 && ticks > 1200) {
+            gotoChest();                                            // в тот же тик, без остановки
+            return;
+        }
+        waiting = soonest;
+        if (soonest == null) nav.stop();
+        if (looted > 0 && ticks > 600) {
             looted = config.chestLimit;
-        } else if (ticks > 2400) {
+        } else if (soonest == null && ticks > 1200) {
             say("сундуков не видно, повторяю /home");
             set(State.HOME);
         }
@@ -423,16 +471,17 @@ public class Bot {
             step = 1;
             ticks = 0;
         }
-        if (ticks < 10 || ticks % 3 != 0) return;             // ждём содержимое от сервера
+        if (ticks % 2 != 0) return;
         AbstractContainerMenu menu = player.containerMenu;
         for (int i = 0; i < menu.slots.size() - 36; i++) {
-            if (!menu.slots.get(i).getItem().isEmpty() && clicks < 80) {
+            if (!menu.slots.get(i).getItem().isEmpty() && clicks < 80 && player.getInventory().getFreeSlot() >= 0) {
                 clicks++;
+                tries = 0;
                 click(menu, i, 0, ContainerInput.QUICK_MOVE);
                 return;
             }
         }
-        if (ticks >= 30) done();
+        if (clicks > 0 ? ++tries >= 2 : ticks >= 10) done();   // пустой: ждём пакет до полсекунды
     }
 
     private void done() {
@@ -442,11 +491,18 @@ public class Bot {
         say("сундук " + looted + "/" + config.chestLimit);
         if (mc.player.getInventory().getFreeSlot() < 0) looted = config.chestLimit;
         set(State.SEARCH);
+        search();                                              // сразу следующая цель
     }
 
     private void retreat() {
-        if (ticks == 1) pvpTicks = Math.max(pvpTicks, config.pvpSeconds * 20);
+        if (step == 0) {
+            pvpTicks = Math.max(pvpTicks, config.pvpSeconds * 20);
+            anchor = target;
+            step = 1;
+        }
         if (pvpTicks == 0) { set(State.TO_STORAGE); return; }
-        if (step == 0 && nav.flee(target) != Navigator.Status.MOVING) step = 1;   // дошли, ждём
+        Navigator.Status status = nav.flee(anchor);
+        if (status == Navigator.Status.ARRIVED) anchor = mc.player.blockPosition();   // бежим дальше
+        else if (status == Navigator.Status.FAILED) anchor = anchor.offset(7, 0, 7);  // тупик: другая сторона
     }
 }
