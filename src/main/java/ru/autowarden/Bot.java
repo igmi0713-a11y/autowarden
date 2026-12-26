@@ -41,7 +41,7 @@ public class Bot {
     private State state = State.IDLE;
     private int ticks, step, clicks, looted, pvpTicks, tries, arrivedAt;
     private boolean firstTravel;
-    private BlockPos target, anchor, base;
+    private BlockPos target, anchor, base, saved;   // saved: один сундук с таймером
     private String lastCommand;
     private int lastUse, patrol;
     private ClientLevel levelBefore;
@@ -77,6 +77,7 @@ public class Bot {
         looted = 0;
         pvpTicks = 0;
         base = null;
+        saved = null;
         firstTravel = true;
         say("запущен");
         set(State.TO_STORAGE);
@@ -126,6 +127,12 @@ public class Bot {
         if (player.isDeadOrDying() && state != State.DEAD) {
             releaseAll();
             set(State.DEAD);
+        }
+
+        if ((state == State.SEARCH || (state == State.GOTO_CHEST && !target.equals(saved))) && savedReady()) {
+            say("таймер подходит, бегу к запомненному");
+            target = saved;
+            set(State.GOTO_CHEST);
         }
 
         switch (state) {
@@ -392,8 +399,23 @@ public class Bot {
     }
 
     private void skip(BlockPos p, int seconds) {
+        if (p.equals(saved)) saved = null;
         skipUntil.put(p.immutable(), System.currentTimeMillis() + seconds * 1000L);
         opensAt.remove(p);
+    }
+
+    private boolean savedReady() {
+        if (saved == null) return false;
+        if (nav.loaded(saved) && !isLootChest(saved)) { saved = null; return false; }
+        int left = secondsLeft(saved);
+        // 12 секунд; если бежать далеко, выходим чуть раньше
+        return left <= Math.max(12, (int) (Math.sqrt(saved.distSqr(mc.player.blockPosition())) / 4));
+    }
+
+    private void remember(BlockPos p, int left) {
+        if (saved != null) return;
+        saved = p.immutable();
+        say("запомнил сундук " + saved.toShortString() + ", осталось " + left + "с, ищу дальше");
     }
 
     private void search() {
@@ -408,12 +430,13 @@ public class Bot {
         if (base == null) { base = mc.player.blockPosition(); patrol = 0; }
 
         int radius = Math.max(config.scanChunks, 12);
-        Set<BlockPos> candidates = new HashSet<>(opensAt.keySet());
+        Set<BlockPos> candidates = new HashSet<>();
+        if (saved != null) candidates.add(saved);
         for (BlockEntity be : World.blockEntities(mc, radius)) candidates.add(be.getBlockPos());
 
-        BlockPos best = null, soonest = null;
+        BlockPos best = null;
         double bestScore = Double.MAX_VALUE;
-        int soonestLeft = Integer.MAX_VALUE, total = 0, marked = 0, late = 0, done = 0;
+        int total = 0, marked = 0, late = 0, done = 0;
         for (BlockPos p : candidates) {
             boolean loaded = nav.loaded(p);
             if (loaded && !mc.level.getBlockState(p).is(Blocks.CHEST)) continue;
@@ -422,8 +445,10 @@ public class Bot {
             if (loaded && !isLootChest(p)) { marked++; continue; }
             int left = secondsLeft(p);
             if (left > 60) { opensAt.remove(p); late++; continue; }
-            if (left > 10) {
-                if (left < soonestLeft) { soonestLeft = left; soonest = p.immutable(); }
+            if (p.equals(saved)) {
+                if (!savedReady()) continue;       // не стоим у него, ищем другие
+            } else if (left > 12) {
+                remember(p, left);
                 continue;
             }
             double score = Math.sqrt(p.distSqr(mc.player.blockPosition())) + left * 4;
@@ -439,8 +464,7 @@ public class Bot {
         if (ticks % 100 == 1) {
             say("сундуков " + total + ": метка " + marked + ", таймер>60с " + late + ", пропущены " + done);
         }
-        if (soonest != null) { nav.toBlock(soonest); return; }
-        if (looted > 0 && ticks > 600) { looted = config.chestLimit; return; }
+        if (looted > 0 && saved == null && ticks > 600) { looted = config.chestLimit; return; }
 
         // целей нет: обходим территорию вокруг /home, чтобы прогрузить новые
         int r = 24 + 16 * ((patrol / 8) % 3);
@@ -457,7 +481,13 @@ public class Bot {
         boolean loaded = nav.loaded(target);
         if (ticks > 1200 || (loaded && !isLootChest(target))) { skip(target, 120); set(State.SEARCH); return; }
         int left = secondsLeft(target);
-        if (left > 10) { set(State.SEARCH); return; }
+        if (left > 60) { skip(target, Math.min(left - 60, 600)); set(State.SEARCH); return; }
+        if (left > 12 && !target.equals(saved)) {   // к запомненному уже вышли, не разворачиваемся
+            remember(target, left);
+            if (!target.equals(saved)) skip(target, left - 12);   // память занята другим
+            set(State.SEARCH);
+            return;
+        }
         Navigator.Status status = nav.toBlock(target);
         if (status == Navigator.Status.FAILED) {
             say("не дошёл до сундука " + target.toShortString() + ": " + nav.reason);
@@ -503,6 +533,9 @@ public class Bot {
     private void done() {
         if (mc.player.containerMenu != mc.player.inventoryMenu) mc.player.closeContainer();
         skip(target, 300);
+        for (BlockPos side : new BlockPos[]{target.north(), target.south(), target.east(), target.west()}) {
+            if (mc.level.getBlockState(side).is(Blocks.CHEST)) skip(side, 300);
+        }
         looted++;
         say("открыл сундук " + looted + "/" + config.chestLimit + ", забрал стаков: " + clicks);
         if (mc.player.getInventory().getFreeSlot() < 0) looted = config.chestLimit;

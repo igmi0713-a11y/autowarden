@@ -175,7 +175,12 @@ final class Navigator implements Astar.Terrain {
         }
         if (flat > 3 || dy > 2) { path = null; return Status.MOVING; }   // сбились с пути
 
-        if (flat > 0.15) camera.look((float) Math.toDegrees(Math.atan2(-dx, dz)), 10);
+        if (flat > 0.15) {
+            Astar.Pos ahead = lookTarget();
+            float want = (float) Math.toDegrees(Math.atan2(-(ahead.x() + 0.5 - pl.getX()), ahead.z() + 0.5 - pl.getZ()));
+            // мелкие отклонения не подруливаем, чтобы голова не крутилась
+            if (Math.abs(net.minecraft.util.Mth.wrapDegrees(want - pl.getYRot())) > 4) camera.look(want, 10);
+        }
         float error = camera.error();
         boolean climbing = climbable(here());
         hold(mc.options.keyUp, flat > 0.2 && error < 60);   // на крутом повороте сначала довернуть
@@ -185,8 +190,6 @@ final class Navigator implements Astar.Terrain {
         if (jumpTicks > 0) jumpTicks--;
         boolean drop = index + 1 < path.size() && path.get(index + 1).y() < node.y();
         pl.setSprinting(!drop && dy > -0.5 && !climbing && error < 30);
-        // прямой ровный участок: бег с прыжками быстрее
-        if (pl.onGround() && error < 8 && straightRun()) hold(mc.options.keyJump, true);
 
         if (++ticks >= 25) {                           // 2 секунды без движения = застряли
             if (pl.position().distanceToSqr(checkpoint) < 0.6) {
@@ -201,16 +204,19 @@ final class Navigator implements Astar.Terrain {
         return Status.MOVING;
     }
 
-    private boolean straightRun() {
-        if (index < 1 || index + 4 >= path.size()) return false;
-        Astar.Pos a = path.get(index - 1), b = path.get(index);
-        int sx = b.x() - a.x(), sz = b.z() - a.z();
-        for (int i = index; i < index + 4; i++) {
-            Astar.Pos p = path.get(i), n = path.get(i + 1);
-            if (n.x() - p.x() != sx || n.z() - p.z() != sz || n.y() != p.y()) return false;
-            if (!clear(n.add(0, 2, 0))) return false;
+    /** Самая дальняя точка на той же прямой: смотрим туда, а не под ноги. */
+    private Astar.Pos lookTarget() {
+        Astar.Pos node = path.get(index);
+        if (index < 1) return node;
+        Astar.Pos prev = path.get(index - 1);
+        int sx = node.x() - prev.x(), sz = node.z() - prev.z();
+        Astar.Pos far = node;
+        for (int i = index + 1; i < path.size() && i <= index + 6; i++) {
+            Astar.Pos n = path.get(i);
+            if (n.x() - far.x() != sx || n.z() - far.z() != sz || n.y() != far.y()) break;
+            far = n;
         }
-        return true;
+        return far;
     }
 
     /** Бег к точке по горизонтали (для обхода территории). */
