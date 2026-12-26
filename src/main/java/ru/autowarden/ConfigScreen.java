@@ -37,6 +37,13 @@ public class ConfigScreen extends Screen {
         }).bounds(width / 2 - 105, rowY(6) + 6, 100, 20).build());
         addRenderableWidget(Button.builder(Component.literal("Сохранить"), b -> onClose())
                 .bounds(width / 2 + 5, rowY(6) + 6, 100, 20).build());
+        addRenderableWidget(Button.builder(
+                Component.literal(bot.learning() ? "Обучение: выключить" : "Обучение: включить"), b -> {
+            onClose();
+            bot.toggleLearning(minecraft);
+        }).bounds(width / 2 - 105, rowY(7) + 8, 130, 20).build());
+        addRenderableWidget(Button.builder(Component.literal("Забыть"), b -> bot.forgetRoutes())
+                .bounds(width / 2 + 35, rowY(7) + 8, 70, 20).build());
     }
 
     private int rowY(int row) {

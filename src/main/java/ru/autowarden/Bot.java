@@ -38,6 +38,9 @@ public class Bot {
     private final Map<BlockPos, Long> opensAt = new HashMap<>();
     private final Map<BlockPos, Long> skipUntil = new HashMap<>();
 
+    private final Routes routes = new Routes(net.fabricmc.loader.api.FabricLoader.getInstance()
+            .getConfigDir().resolve("autowarden-routes.txt"));
+    private boolean learning;
     private State state = State.IDLE;
     private int ticks, step, clicks, looted, pvpTicks, tries, arrivedAt;
     private boolean firstTravel;
@@ -50,10 +53,35 @@ public class Bot {
 
     Bot(Config config) {
         this.config = config;
+        nav.routes = routes;
     }
 
     Camera camera() {
         return nav.camera;
+    }
+
+    boolean learning() {
+        return learning;
+    }
+
+    void toggleLearning(Minecraft client) {
+        mc = client;
+        if (!learning) stop("остановлен");
+        learning = !learning;
+        if (!learning) routes.save();
+        say(learning ? "обучение включено, бегай" : "обучение выключено, запомнено клеток: " + routes.size());
+    }
+
+    void forgetRoutes() {
+        routes.clear();
+        say("маршруты забыты");
+    }
+
+    private void record() {
+        LocalPlayer p = mc.player;
+        BlockPos at = BlockPos.containing(p.getX(), p.getY() + 0.05, p.getZ());
+        Astar.Pos cell = new Astar.Pos(at.getX(), at.getY(), at.getZ());
+        if (!Double.isNaN(nav.stand(cell)) && (p.onGround() || nav.climbable(cell))) routes.add(cell);
     }
 
     boolean running() {
@@ -63,6 +91,7 @@ public class Bot {
     void start(Minecraft client) {
         mc = client;
         if (mc.player == null) return;
+        if (learning) toggleLearning(mc);
         if (config.storageAnarchy.isEmpty() || config.lootAnarchy.isEmpty()) {
             say("укажи обе анархии");
             return;
@@ -116,6 +145,7 @@ public class Bot {
 
     void tick(Minecraft client) {
         mc = client;
+        if (learning && mc.player != null && mc.level != null) record();
         if (!running() || mc.player == null || mc.level == null) return;
         if (mc.gui.screen() instanceof ConfigScreen) { releaseAll(); return; }   // меню = пауза
         LocalPlayer player = mc.player;
@@ -470,6 +500,11 @@ public class Bot {
         int r = 24 + 16 * ((patrol / 8) % 3);
         double angle = patrol % 8 * Math.PI / 4;
         BlockPos point = base.offset((int) (Math.cos(angle) * r), 0, (int) (Math.sin(angle) * r));
+        var known = routes.waypoints(base.getX(), base.getZ(), 96);
+        if (!known.isEmpty()) {                          // обходим по твоему маршруту
+            Astar.Pos w = known.get(patrol % known.size());
+            point = new BlockPos(w.x(), w.y(), w.z());
+        }
         Navigator.Status status = nav.toward(point);
         if (status != Navigator.Status.MOVING) {
             if (status == Navigator.Status.FAILED) say("обход: " + nav.reason);

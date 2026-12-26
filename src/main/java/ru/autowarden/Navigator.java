@@ -29,6 +29,7 @@ final class Navigator implements Astar.Terrain {
     private Object goalKey;
     private int index, ticks, fails, jumpTicks;
     String reason = "";
+    Routes routes;
     final Camera camera = new Camera();
     private Vec3 checkpoint;
 
@@ -58,6 +59,11 @@ final class Navigator implements Astar.Terrain {
         BlockPos p = bp(a);
         if (!loaded(p) || danger(p)) return false;
         return climbable(a) || height(p) <= 0.2;      // лоза, ковры, тонкий снег
+    }
+
+    @Override
+    public double weight(Astar.Pos p) {
+        return routes.has(p) ? 0.5 : 1;
     }
 
     @Override
@@ -156,6 +162,7 @@ final class Navigator implements Astar.Terrain {
             repath();
         }
 
+        shortcut();
         Astar.Pos node = path.get(index);
         double dx = node.x() + 0.5 - pl.getX(), dz = node.z() + 0.5 - pl.getZ();
         double flat = Math.hypot(dx, dz);
@@ -173,14 +180,11 @@ final class Navigator implements Astar.Terrain {
             path = null;                               // дошли до конца куска, строим дальше
             return Status.MOVING;
         }
-        if (flat > 3 || dy > 2) { path = null; return Status.MOVING; }   // сбились с пути
+        if (flat > 14 || dy > 2) { path = null; return Status.MOVING; }   // сбились с пути
 
-        if (flat > 0.15) {
-            Astar.Pos ahead = lookTarget();
-            float want = (float) Math.toDegrees(Math.atan2(-(ahead.x() + 0.5 - pl.getX()), ahead.z() + 0.5 - pl.getZ()));
-            // мелкие отклонения не подруливаем, чтобы голова не крутилась
-            if (Math.abs(net.minecraft.util.Mth.wrapDegrees(want - pl.getYRot())) > 4) camera.look(want, 10);
-        }
+        float want = (float) Math.toDegrees(Math.atan2(-dx, dz));
+        // голову поворачиваем только при заметной смене направления
+        if (flat > 0.6 && Math.abs(net.minecraft.util.Mth.wrapDegrees(want - pl.getYRot())) > 7) camera.look(want, 10);
         float error = camera.error();
         boolean climbing = climbable(here());
         hold(mc.options.keyUp, flat > 0.2 && error < 60);   // на крутом повороте сначала довернуть
@@ -204,19 +208,14 @@ final class Navigator implements Astar.Terrain {
         return Status.MOVING;
     }
 
-    /** Самая дальняя точка на той же прямой: смотрим туда, а не под ноги. */
-    private Astar.Pos lookTarget() {
-        Astar.Pos node = path.get(index);
-        if (index < 1) return node;
-        Astar.Pos prev = path.get(index - 1);
-        int sx = node.x() - prev.x(), sz = node.z() - prev.z();
-        Astar.Pos far = node;
-        for (int i = index + 1; i < path.size() && i <= index + 6; i++) {
-            Astar.Pos n = path.get(i);
-            if (n.x() - far.x() != sx || n.z() - far.z() != sz || n.y() != far.y()) break;
-            far = n;
+    /** Срезаем зигзаги: идём сразу к самой дальней точке, до которой есть прямая дорога. */
+    private void shortcut() {
+        Astar.Pos from = here();
+        for (int i = Math.min(path.size() - 1, index + 10); i > index; i--) {
+            Astar.Pos to = path.get(i);
+            if (routes.has(path.get(index)) && !routes.has(to)) continue;   // по твоему маршруту не срезаем мимо
+            if (Astar.straight(this, from, to)) { index = i; return; }
         }
-        return far;
     }
 
     /** Бег к точке по горизонтали (для обхода территории). */

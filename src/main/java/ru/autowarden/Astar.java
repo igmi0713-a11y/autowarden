@@ -14,6 +14,8 @@ final class Astar {
         /** Тело проходит через клетку. */
         boolean clear(Pos p);
         boolean climbable(Pos p);
+        /** Множитель цены: меньше 1 для знакомых клеток. */
+        default double weight(Pos p) { return 1; }
     }
 
     interface Goal {
@@ -42,13 +44,29 @@ final class Astar {
             if (goal.reached(n.pos)) return new Result(unwind(n), true);
             if (goal.estimate(n.pos) < goal.estimate(closest.pos)) closest = n;
             for (Map.Entry<Pos, Double> e : neighbours(t, n.pos).entrySet()) {
-                double cost = n.cost + e.getValue();
+                double cost = n.cost + e.getValue() * t.weight(e.getKey());
                 if (cost >= best.getOrDefault(e.getKey(), Double.MAX_VALUE)) continue;
                 best.put(e.getKey(), cost);
                 open.add(new Node(e.getKey(), n, cost, cost + goal.estimate(e.getKey())));
             }
         }
         return new Result(unwind(closest), false);
+    }
+
+    /** Можно ли пройти из a в b по прямой на одной высоте (с учётом ширины игрока). */
+    static boolean straight(Terrain t, Pos a, Pos b) {
+        if (a.y() != b.y()) return false;
+        double dx = b.x() - a.x(), dz = b.z() - a.z(), len = Math.hypot(dx, dz);
+        if (len == 0) return true;
+        double sx = -dz / len * 0.35, sz = dx / len * 0.35;
+        for (double d = 0; d <= len; d += 0.2) {
+            for (int side = -1; side <= 1; side++) {
+                Pos c = new Pos((int) Math.floor(a.x() + 0.5 + dx * d / len + sx * side), a.y(),
+                        (int) Math.floor(a.z() + 0.5 + dz * d / len + sz * side));
+                if (Double.isNaN(t.stand(c))) return false;
+            }
+        }
+        return true;
     }
 
     private static List<Pos> unwind(Node n) {

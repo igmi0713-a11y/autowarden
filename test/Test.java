@@ -52,6 +52,12 @@ public class Test {
         for (int z = -3; z <= 3; z++) for (int y = 1; y <= 3; y++) solid.add(new Astar.Pos(5, y, z));
         run("глухая стена", new Astar.Pos(10, 1, 0), false);
 
+        floor(0, 10, 0);
+        System.out.println((Astar.straight(T, new Astar.Pos(0, 1, -2), new Astar.Pos(10, 1, 2)) ? "OK   " : "FAIL ") + "прямая по пустому полу");
+        solid.add(new Astar.Pos(5, 1, 0));
+        System.out.println((!Astar.straight(T, new Astar.Pos(0, 1, 0), new Astar.Pos(10, 1, 0)) ? "OK   " : "FAIL ") + "прямая не идёт сквозь блок");
+        solid.clear();
+
         for (String s : new String[]{"1:23", "§c00:09", "45 сек", "1 мин 5 сек", "Сундук"})
             System.out.println(s + " -> " + TimerText.parse(s));
     }
