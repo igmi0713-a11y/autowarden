@@ -41,8 +41,9 @@ public class Bot {
     private State state = State.IDLE;
     private int ticks, step, clicks, looted, pvpTicks, tries, arrivedAt;
     private boolean firstTravel;
-    private BlockPos target, waiting, anchor;
+    private BlockPos target, anchor, base;
     private String lastCommand;
+    private int lastUse, patrol;
     private ClientLevel levelBefore;
     private Vec3 posBefore;
     private Minecraft mc;
@@ -75,6 +76,7 @@ public class Bot {
         skipUntil.clear();
         looted = 0;
         pvpTicks = 0;
+        base = null;
         firstTravel = true;
         say("запущен");
         set(State.TO_STORAGE);
@@ -97,14 +99,13 @@ public class Bot {
     }
 
     private void set(State next) {
-        // между поиском, бегом и отходом не тормозим
-        if (next != State.SEARCH && next != State.GOTO_CHEST && next != State.RETREAT) nav.stop();
-        waiting = null;
+        nav.stop();
         state = next;
         ticks = 0;
         step = 0;
         clicks = 0;
         tries = 0;
+        lastUse = -100;
         target = next == State.RETREAT || next == State.LOOT || next == State.GOTO_CHEST ? target : null;
     }
 
@@ -206,8 +207,11 @@ public class Bot {
 
     private void waitTeleport(State next) {
         if (arrivedAt < 0 && arrived()) arrivedAt = ticks;
-        if (arrivedAt < 0 && ticks == 120) mc.player.connection.sendCommand(lastCommand);   // кулдаун: повтор
-        if ((arrivedAt >= 0 && ticks - arrivedAt > 20) || ticks > 240) set(next);
+        if (arrivedAt < 0 && ticks == 120) mc.player.connection.sendCommand(lastCommand);
+        if ((arrivedAt >= 0 && ticks - arrivedAt > 20) || ticks > 240) {
+            if (next == State.SEARCH) base = null;       // новая точка обхода после /home
+            set(next);
+        }
     }
 
     // ---------- контейнеры ----------
@@ -226,7 +230,9 @@ public class Bot {
             Vec3 d = Vec3.atCenterOf(pos).subtract(player.getEyePosition(1f));
             nav.camera.look((float) Math.toDegrees(Math.atan2(-d.x, d.z)),
                     (float) -Math.toDegrees(Math.atan2(d.y, Math.hypot(d.x, d.z))));
-            if (nav.camera.error() > 8 || ticks % 8 != 0) return false;   // сначала смотрим на блок
+            if (nav.camera.error() > 10) return false;          // сначала повернуться к сундуку
+            if (ticks - lastUse < 6) return false;
+            lastUse = ticks;
             var hit = nav.sight(player.getEyePosition(1f), pos);
             if (hit != null) {
                 mc.gameMode.useItemOn(player, InteractionHand.MAIN_HAND, hit);
@@ -395,25 +401,27 @@ public class Bot {
         if (looted >= config.chestLimit) {
             target = mc.player.blockPosition();
             set(State.RETREAT);
-            retreat();
             return;
         }
         MobEffectInstance invis = mc.player.getEffect(MobEffects.INVISIBILITY);
         if (invis == null && findPotion() >= 0) { set(State.DRINK); return; }
-        if (waiting != null) nav.toBlock(waiting);                 // идём к ближайшему по времени
-        if (ticks % 5 != 0 && ticks != 1) return;
+        if (base == null) { base = mc.player.blockPosition(); patrol = 0; }
 
+        int radius = Math.max(config.scanChunks, 12);
         Set<BlockPos> candidates = new HashSet<>(opensAt.keySet());
-        for (BlockEntity be : World.blockEntities(mc, config.scanChunks)) candidates.add(be.getBlockPos());
+        for (BlockEntity be : World.blockEntities(mc, radius)) candidates.add(be.getBlockPos());
 
         BlockPos best = null, soonest = null;
         double bestScore = Double.MAX_VALUE;
-        int soonestLeft = Integer.MAX_VALUE;
+        int soonestLeft = Integer.MAX_VALUE, total = 0, marked = 0, late = 0, done = 0;
         for (BlockPos p : candidates) {
-            if (skipUntil.getOrDefault(p, 0L) > System.currentTimeMillis()) continue;
-            if (mc.level.hasChunkAt(p) && !isLootChest(p)) continue;
+            boolean loaded = nav.loaded(p);
+            if (loaded && !mc.level.getBlockState(p).is(Blocks.CHEST)) continue;
+            total++;
+            if (skipUntil.getOrDefault(p, 0L) > System.currentTimeMillis()) { done++; continue; }
+            if (loaded && !isLootChest(p)) { marked++; continue; }
             int left = secondsLeft(p);
-            if (left > 60) { opensAt.remove(p); continue; }
+            if (left > 60) { opensAt.remove(p); late++; continue; }
             if (left > 10) {
                 if (left < soonestLeft) { soonestLeft = left; soonest = p.immutable(); }
                 continue;
@@ -423,28 +431,36 @@ public class Bot {
         }
         if (best != null) {
             target = best.immutable();
+            say("бегу к сундуку " + target.toShortString());
             set(State.GOTO_CHEST);
-            gotoChest();                                            // в тот же тик, без остановки
+            gotoChest();                          // в тот же тик, без паузы
             return;
         }
-        waiting = soonest;
-        if (soonest == null) nav.stop();
-        if (looted > 0 && ticks > 600) {
-            looted = config.chestLimit;
-        } else if (soonest == null && ticks > 1200) {
-            say("сундуков не видно, повторяю /home");
-            set(State.HOME);
+        if (ticks % 100 == 1) {
+            say("сундуков " + total + ": метка " + marked + ", таймер>60с " + late + ", пропущены " + done);
+        }
+        if (soonest != null) { nav.toBlock(soonest); return; }
+        if (looted > 0 && ticks > 600) { looted = config.chestLimit; return; }
+
+        // целей нет: обходим территорию вокруг /home, чтобы прогрузить новые
+        int r = 24 + 16 * ((patrol / 8) % 3);
+        double angle = patrol % 8 * Math.PI / 4;
+        BlockPos point = base.offset((int) (Math.cos(angle) * r), 0, (int) (Math.sin(angle) * r));
+        Navigator.Status status = nav.toward(point);
+        if (status != Navigator.Status.MOVING) {
+            if (status == Navigator.Status.FAILED) say("обход: " + nav.reason);
+            patrol++;
         }
     }
 
     private void gotoChest() {
-        boolean loaded = mc.level.hasChunkAt(target);
+        boolean loaded = nav.loaded(target);
         if (ticks > 1200 || (loaded && !isLootChest(target))) { skip(target, 120); set(State.SEARCH); return; }
         int left = secondsLeft(target);
         if (left > 10) { set(State.SEARCH); return; }
         Navigator.Status status = nav.toBlock(target);
         if (status == Navigator.Status.FAILED) {
-            say("не могу дойти до сундука, пропускаю");
+            say("не дошёл до сундука " + target.toShortString() + ": " + nav.reason);
             skip(target, 120);
             set(State.SEARCH);
         } else if (status == Navigator.Status.ARRIVED && left == 0) {
@@ -456,7 +472,7 @@ public class Bot {
         LocalPlayer player = mc.player;
         if (player.containerMenu == player.inventoryMenu) {
             if (step == 1) { done(); return; }
-            if (ticks > 120 || tries > 0) { skip(target, 60); set(State.SEARCH); return; }
+            if (ticks > 120 || tries > 0) { say("сундук НЕ открылся: " + target.toShortString()); skip(target, 60); set(State.SEARCH); return; }
             openAt(target);
             return;
         }
@@ -481,17 +497,17 @@ public class Bot {
                 return;
             }
         }
-        if (clicks > 0 ? ++tries >= 2 : ticks >= 10) done();   // пустой: ждём пакет до полсекунды
+        if (clicks > 0 ? ++tries >= 2 : ticks >= 10) done();
     }
 
     private void done() {
         if (mc.player.containerMenu != mc.player.inventoryMenu) mc.player.closeContainer();
         skip(target, 300);
         looted++;
-        say("сундук " + looted + "/" + config.chestLimit);
+        say("открыл сундук " + looted + "/" + config.chestLimit + ", забрал стаков: " + clicks);
         if (mc.player.getInventory().getFreeSlot() < 0) looted = config.chestLimit;
         set(State.SEARCH);
-        search();                                              // сразу следующая цель
+        search();
     }
 
     private void retreat() {
@@ -502,7 +518,7 @@ public class Bot {
         }
         if (pvpTicks == 0) { set(State.TO_STORAGE); return; }
         Navigator.Status status = nav.flee(anchor);
-        if (status == Navigator.Status.ARRIVED) anchor = mc.player.blockPosition();   // бежим дальше
-        else if (status == Navigator.Status.FAILED) anchor = anchor.offset(7, 0, 7);  // тупик: другая сторона
+        if (status == Navigator.Status.ARRIVED) anchor = mc.player.blockPosition();
+        else if (status == Navigator.Status.FAILED) anchor = anchor.offset(7, 0, 7);
     }
 }
