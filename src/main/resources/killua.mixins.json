@@ -1,0 +1,2 @@
+{ "required": false, "package": "ru.autowarden.mixin", "compatibilityLevel": "JAVA_25",
+  "client": ["MinecraftMixin", "EntityMixin"] }

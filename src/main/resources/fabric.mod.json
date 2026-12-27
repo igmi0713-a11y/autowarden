@@ -1,9 +1,21 @@
 {
   "schemaVersion": 1,
-  "id": "autowarden",
-  "version": "9.0.0",
-  "name": "AutoWarden",
+  "id": "killua",
+  "version": "10.0.0",
+  "name": "Killua",
   "environment": "client",
-  "entrypoints": { "client": ["ru.autowarden.AutoWarden"] },
-  "depends": { "minecraft": "26.2", "fabricloader": ">=0.19.3", "fabric-api": "*", "java": ">=25" }
+  "entrypoints": {
+    "client": [
+      "ru.autowarden.AutoWarden"
+    ]
+  },
+  "depends": {
+    "minecraft": "26.2",
+    "fabricloader": ">=0.19.3",
+    "fabric-api": "*",
+    "java": ">=25"
+  },
+  "mixins": [
+    "killua.mixins.json"
+  ]
 }

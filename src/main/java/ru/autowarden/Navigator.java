@@ -30,6 +30,22 @@ final class Navigator implements Astar.Terrain {
     private int index, ticks, fails, jumpTicks;
     String reason = "";
     Routes routes;
+    private BlockPos zone;
+    private int climb, radius;
+
+    void zone(BlockPos center, int climb, int radius) {
+        this.zone = center;
+        this.climb = climb;
+        this.radius = radius;
+    }
+
+    /** Внутри арены: не выше лимита и не дальше радиуса (если игрок уже вне, выпускаем). */
+    boolean inZone(BlockPos p) {
+        if (zone == null) return true;
+        if (p.getY() > Math.max(zone.getY() + climb, mc.player.getBlockY())) return false;
+        double limit = Math.max(radius, Math.hypot(mc.player.getX() - zone.getX(), mc.player.getZ() - zone.getZ()));
+        return Math.hypot(p.getX() - zone.getX(), p.getZ() - zone.getZ()) <= limit;
+    }
     final Camera camera = new Camera();
     private Vec3 checkpoint;
 
@@ -74,7 +90,7 @@ final class Navigator implements Astar.Terrain {
     @Override
     public double stand(Astar.Pos a) {
         BlockPos p = bp(a);
-        if (!loaded(p) || danger(p) || !clear(a.add(0, 1, 0))) return Double.NaN;
+        if (!loaded(p) || !inZone(p) || danger(p) || !clear(a.add(0, 1, 0))) return Double.NaN;
         if (climbable(a)) return a.y();
         if (mc.level.getBlockState(p).getBlock() instanceof ChestBlock) return Double.NaN;
         double own = height(p);

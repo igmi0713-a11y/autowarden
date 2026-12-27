@@ -15,9 +15,11 @@ public class AutoWarden implements ClientModInitializer {
     public void onInitializeClient() {
         Config config = Config.load();
         Bot bot = new Bot(config);
+        Esp.config = config;
+        HudElementRegistry.addLast(Identifier.fromNamespaceAndPath("killua", "esp"), Esp::render);
         KeyMapping menu = KeyMappingHelper.registerKeyMapping(new KeyMapping(
-                "key.autowarden.menu", InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_RIGHT_SHIFT,
-                KeyMapping.Category.register(Identifier.fromNamespaceAndPath("autowarden", "main"))));
+                "key.killua.menu", InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_RIGHT_SHIFT,
+                KeyMapping.Category.register(Identifier.fromNamespaceAndPath("killua", "main"))));
 
         ClientTickEvents.END_CLIENT_TICK.register(mc -> {
             while (menu.consumeClick()) {

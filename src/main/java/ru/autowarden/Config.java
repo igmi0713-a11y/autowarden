@@ -24,17 +24,24 @@ public class Config {
     public String ignoreRegex = "(?i)ключ\\s+испытани";
     public int pvpSeconds = 30;
     public int scanChunks = 4;
+    public boolean fleeWarden = true;
+    public int maxClimb = 4;          // на сколько блоков выше /home можно подниматься
+    public int zoneRadius = 112;      // радиус арены от /home
+    public boolean nameTags, itemEsp, boxEsp, outlineEsp;
+    public int boxColor = 0x3AA0FF;
+    public int outlineColor = 0xFF4060;
 
     private static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
 
     private static Path file() {
-        return FabricLoader.getInstance().getConfigDir().resolve("autowarden-v2.json");
+        return FabricLoader.getInstance().getConfigDir().resolve("killua.json");
     }
 
     public static Config load() {
         try {
-            if (Files.exists(file())) {
-                Config c = GSON.fromJson(Files.readString(file()), Config.class);
+            Path from = Files.exists(file()) ? file() : file().resolveSibling("autowarden-v2.json");  // старые настройки
+            if (Files.exists(from)) {
+                Config c = GSON.fromJson(Files.readString(from), Config.class);
                 if (c != null) return c;
             }
         } catch (IOException | RuntimeException e) {

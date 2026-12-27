@@ -144,7 +144,7 @@ public class Bot {
     }
 
     private void say(String text) {
-        if (mc != null && mc.player != null) mc.player.sendSystemMessage(Component.literal("[AutoWarden] " + text));
+        if (mc != null && mc.player != null) mc.player.sendSystemMessage(Component.literal("[Killua] " + text));
     }
 
     void tick(Minecraft client) {
@@ -164,6 +164,8 @@ public class Bot {
         }
 
         if (state == State.SEARCH) explorer.mark(player.getBlockX(), player.getBlockZ());
+        boolean arena = state == State.SEARCH || state == State.GOTO_CHEST || state == State.LOOT || state == State.RETREAT;
+        nav.zone(arena ? base : null, config.maxClimb, config.zoneRadius);
         if (avoidWarden()) return;
 
         if ((state == State.SEARCH || (state == State.GOTO_CHEST && !target.equals(saved))) && savedReady()) {
@@ -359,7 +361,13 @@ public class Bot {
     }
 
     private boolean isLoot(ItemStack s) {
-        return !s.isEmpty() && !isInvis(s) && !kit.contains(s.getItem());
+        return !s.isEmpty() && !isInvis(s) && (isHead(s) || !kit.contains(s.getItem()));
+    }
+
+    /** Головы мобов и игроков всегда уносим на склад, даже если были при старте. */
+    private static boolean isHead(ItemStack s) {
+        String id = s.getItem().getDescriptionId();
+        return id.endsWith("_head") || id.endsWith("_skull");
     }
 
     private void deposit() {
@@ -472,7 +480,8 @@ public class Bot {
 
     /** Варден ближе 20 блоков: бросаем всё и отходим на 32. */
     private boolean avoidWarden() {
-        if (state != State.SEARCH && state != State.GOTO_CHEST && state != State.LOOT && state != State.RETREAT) {
+        if (!config.fleeWarden || state != State.SEARCH && state != State.GOTO_CHEST && state != State.LOOT
+                && state != State.RETREAT) {
             danger = null;
             return false;
         }
@@ -536,6 +545,7 @@ public class Bot {
         double bestScore = Double.MAX_VALUE;
         int total = 0, marked = 0, late = 0, done = 0;
         for (BlockPos p : candidates) {
+            if (!nav.inZone(p.below(3))) continue;
             boolean loaded = nav.loaded(p);
             if (loaded && !mc.level.getBlockState(p).is(Blocks.CHEST)) continue;
             total++;
